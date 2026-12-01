@@ -7,37 +7,26 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe Google News RSS header strategies
+      - name: Probe Google News RSS follow-redirect + search validity
         run: |
-          U='https://news.google.com/rss/headlines/section/topic/WORLD?hl=ko&gl=KR&ceid=KR:ko'
           UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36'
+          CK='Cookie: CONSENT=YES+cb.20211108-17-p0.en+FX+111'
 
-          probe () {
-            local name="$1"; shift
-            echo "===== $name ====="
-            code=$(curl -s -o /tmp/body -w "%{http_code}" --max-time 30 "$@" "$U" || echo "curl_err")
-            echo "HTTP=$code bytes=$(wc -c < /tmp/body 2>/dev/null || echo 0)"
-            head -c 240 /tmp/body | tr '\n' ' '; echo; echo
-          }
+          echo "===== A topic WORLD, follow redirects (-L), show chain ====="
+          curl -sL -A "$UA" -H "$CK" --max-time 40 \
+            -o /tmp/a -w 'final=%{http_code} redirects=%{num_redirects} url=%{url_effective}\n' \
+            'https://news.google.com/rss/headlines/section/topic/WORLD?hl=ko&gl=KR&ceid=KR:ko'
+          echo "bytes=$(wc -c < /tmp/a) items=$(grep -c '<item>' /tmp/a)"
+          head -c 200 /tmp/a | tr '\n' ' '; echo
 
-          probe "1 plain UA" -A "$UA"
-          probe "2 UA + CONSENT cookie" -A "$UA" -H 'Cookie: CONSENT=YES+cb.20211108-17-p0.en+FX+111'
-          probe "3 UA + full browser headers + CONSENT" -A "$UA" \
-            -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' \
-            -H 'Accept-Language: ko-KR,ko;q=0.9,en;q=0.8' \
-            -H 'Sec-Fetch-Dest: document' -H 'Sec-Fetch-Mode: navigate' \
-            -H 'Sec-Fetch-Site: none' -H 'Upgrade-Insecure-Requests: 1' \
-            -H 'Cookie: CONSENT=YES+cb.20211108-17-p0.en+FX+111'
-          probe "4 search-feed form (q=world)" -A "$UA" \
-            -H 'Cookie: CONSENT=YES+cb.20211108-17-p0.en+FX+111' \
-            && curl -s -o /tmp/b4 -w "search HTTP=%{http_code}\n" --max-time 30 -A "$UA" \
-               'https://news.google.com/rss/search?q=when:1d%20world&hl=ko&gl=KR&ceid=KR:ko'
-          echo "===== 5 NATION topic (is it topic-specific?) ====="
-          curl -s -o /dev/null -w "NATION HTTP=%{http_code}\n" --max-time 30 -A "$UA" \
-            -H 'Cookie: CONSENT=YES+cb.20211108-17-p0.en+FX+111' \
-            'https://news.google.com/rss/headlines/section/topic/NATION?hl=ko&gl=KR&ceid=KR:ko'
-          echo "===== 6 jina reader fronting the RSS ====="
-          curl -s -o /tmp/b6 -w "jina HTTP=%{http_code} bytes=%{size_download}\n" --max-time 45 \
-            -A "$UA" -H 'X-Return-Format: text' \
-            "https://r.jina.ai/$U"
-          head -c 300 /tmp/b6 | tr '\n' ' '; echo
+          echo "===== B search feed, validate RSS + item count ====="
+          for Q in '세계' '국내 OR 한국' '경제 OR 증시' '기술 OR IT' '과학' '건강' '스포츠' '연예'; do
+            curl -s -A "$UA" -H "$CK" --max-time 30 -o /tmp/s \
+              "https://news.google.com/rss/search?q=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$Q when:2d")&hl=ko&gl=KR&ceid=KR:ko"
+            echo "q='$Q' bytes=$(wc -c < /tmp/s) items=$(grep -c '<item>' /tmp/s)"
+          done
+
+          echo "===== C one search feed, sample titles ====="
+          curl -s -A "$UA" -H "$CK" --max-time 30 -o /tmp/c \
+            "https://news.google.com/rss/search?q=$(python3 -c "import urllib.parse;print(urllib.parse.quote('세계 when:2d'))")&hl=ko&gl=KR&ceid=KR:ko"
+          grep -oE '<title>[^<]*</title>' /tmp/c | head -6
