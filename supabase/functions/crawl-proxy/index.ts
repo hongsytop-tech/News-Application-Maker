@@ -28,16 +28,45 @@ function json(body: unknown, status = 200): Response {
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Fetch HTML/XML with a browser UA. Transient upstream failures (429 rate
+// limit, 5xx — Google News RSS in particular hands out sporadic 503s to
+// datacenter IPs) are retried with exponential backoff + jitter rather than
+// failing the whole feed load on the first hiccup.
 async function fetchText(url: string): Promise<string> {
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent': BROWSER_UA,
-      'Accept': 'text/html,application/xhtml+xml',
-      'Accept-Language': 'en-US,en;q=0.9,ko;q=0.8',
-    },
-  });
-  if (!res.ok) throw new Error(`Upstream ${res.status} for ${url}`);
-  return await res.text();
+  const delays = [400, 1100, 2500]; // ms before attempts 2, 3, 4
+  let lastErr = '';
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: {
+          'User-Agent': BROWSER_UA,
+          'Accept': 'text/html,application/xhtml+xml',
+          'Accept-Language': 'en-US,en;q=0.9,ko;q=0.8',
+        },
+      });
+    } catch (e) {
+      lastErr = `network error for ${url}: ${e}`;
+      if (attempt < delays.length) {
+        await sleep(delays[attempt] + Math.floor(Math.random() * 300));
+        continue;
+      }
+      throw new Error(lastErr);
+    }
+    if (res.ok) return await res.text();
+    lastErr = `Upstream ${res.status} for ${url}`;
+    // Only retry transient statuses; a 4xx (other than 429) won't change.
+    const transient = res.status === 429 || res.status >= 500;
+    if (transient && attempt < delays.length) {
+      await res.body?.cancel().catch(() => {});
+      await sleep(delays[attempt] + Math.floor(Math.random() * 300));
+      continue;
+    }
+    throw new Error(lastErr);
+  }
+  throw new Error(lastErr || `Upstream fetch failed for ${url}`);
 }
 
 function firstTag(block: string, name: string): string {
