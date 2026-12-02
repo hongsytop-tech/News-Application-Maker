@@ -7,26 +7,20 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe Google News RSS follow-redirect + search validity
+      - name: Resolve canonical /rss/topics/<id> for each topic x region
         run: |
           UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36'
           CK='Cookie: CONSENT=YES+cb.20211108-17-p0.en+FX+111'
-
-          echo "===== A topic WORLD, follow redirects (-L), show chain ====="
-          curl -sL -A "$UA" -H "$CK" --max-time 40 \
-            -o /tmp/a -w 'final=%{http_code} redirects=%{num_redirects} url=%{url_effective}\n' \
-            'https://news.google.com/rss/headlines/section/topic/WORLD?hl=ko&gl=KR&ceid=KR:ko'
-          echo "bytes=$(wc -c < /tmp/a) items=$(grep -c '<item>' /tmp/a)"
-          head -c 200 /tmp/a | tr '\n' ' '; echo
-
-          echo "===== B search feed, validate RSS + item count ====="
-          for Q in '세계' '국내 OR 한국' '경제 OR 증시' '기술 OR IT' '과학' '건강' '스포츠' '연예'; do
-            curl -s -A "$UA" -H "$CK" --max-time 30 -o /tmp/s \
-              "https://news.google.com/rss/search?q=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$Q when:2d")&hl=ko&gl=KR&ceid=KR:ko"
-            echo "q='$Q' bytes=$(wc -c < /tmp/s) items=$(grep -c '<item>' /tmp/s)"
+          for TOPIC in NATION WORLD BUSINESS TECHNOLOGY SCIENCE HEALTH SPORTS ENTERTAINMENT; do
+            for RG in "ko:hl=ko&gl=KR&ceid=KR:ko" "intl:hl=en-US&gl=US&ceid=US:en"; do
+              NAME="${RG%%:*}"; Q="${RG#*:}"
+              EFF=$(curl -sL -A "$UA" -H "$CK" --max-time 40 -o /tmp/f \
+                -w '%{url_effective}' \
+                "https://news.google.com/rss/headlines/section/topic/$TOPIC?$Q")
+              CODE=$(curl -sL -A "$UA" -H "$CK" --max-time 40 -o /dev/null -w '%{http_code}' \
+                "https://news.google.com/rss/headlines/section/topic/$TOPIC?$Q")
+              ID=$(echo "$EFF" | sed -nE 's#.*/rss/topics/([^?]+).*#\1#p')
+              TITLE=$(grep -oE '<title>[^<]*</title>' /tmp/f | head -1 | sed 's/<[^>]*>//g')
+              echo "$TOPIC $NAME code=$CODE id=${ID:-NONE} title=${TITLE}"
+            done
           done
-
-          echo "===== C one search feed, sample titles ====="
-          curl -s -A "$UA" -H "$CK" --max-time 30 -o /tmp/c \
-            "https://news.google.com/rss/search?q=$(python3 -c "import urllib.parse;print(urllib.parse.quote('세계 when:2d'))")&hl=ko&gl=KR&ceid=KR:ko"
-          grep -oE '<title>[^<]*</title>' /tmp/c | head -6
