@@ -35,13 +35,27 @@ class NewsService {
     };
   }
 
-  /// Fetches and parses the RSS/Atom feed for [source] via the proxy.
+  /// Fetches and parses the RSS/Atom feed for [source] via the proxy. When the
+  /// primary [NewsSource.feedUrl] fails or yields no articles and the source
+  /// has a [NewsSource.fallbackFeedUrl], the fallback is tried before giving
+  /// up (top-level topics fall back from the curated topic feed to a keyword
+  /// search feed, which is served from a non-blocked endpoint).
   Future<List<NewsArticle>> fetchFeed(NewsSource source) async {
     _ensureProxyConfigured();
+    try {
+      final primary = await _fetchFeedUrl(source.feedUrl, source);
+      if (primary.isNotEmpty || source.fallbackFeedUrl == null) return primary;
+    } catch (e) {
+      if (source.fallbackFeedUrl == null) rethrow;
+    }
+    return _fetchFeedUrl(source.fallbackFeedUrl!, source);
+  }
+
+  Future<List<NewsArticle>> _fetchFeedUrl(String url, NewsSource source) async {
     final response = await _client.post(
       _proxyUri,
       headers: _headers,
-      body: jsonEncode({'mode': 'feed', 'url': source.feedUrl}),
+      body: jsonEncode({'mode': 'feed', 'url': url}),
     );
     _ensureOk(response);
 
